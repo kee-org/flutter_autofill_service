@@ -2,7 +2,6 @@ package com.keevault.flutter_autofill_service
 
 import android.R.attr.value
 import android.annotation.SuppressLint
-import android.app.Activity.RESULT_CANCELED
 import android.app.Activity.RESULT_OK
 import android.app.PendingIntent
 import android.app.assist.AssistStructure
@@ -186,7 +185,7 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
 
     private fun hideSensitiveMetadata(metadata: AutofillMetadata?): String {
         if (metadata == null) return ""
-        return "appId: ${metadata.appId} (source:${metadata.appIdSource}), domains: ${metadata.webDomains}, compatMode: ${metadata.saveInfo?.isCompatMode}"
+        return "appId: ${metadata.appId} (source:${metadata.appIdSource}), domains: ${metadata.webDomains}, signingCerts: ${metadata.appSigningCertSha256.size} (${metadata.appSigningCertKind}), compatMode: ${metadata.saveInfo?.isCompatMode}"
     }
 
     private fun getDrawable(name: String): Int {
@@ -209,20 +208,23 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
     }
 
     /**
-     * Cancels the authentication and reports `false` if [structure] would fill a different target
-     * from the one in the launch intent's metadata, which is what the consumer showed the user and
-     * chose the credentials for (see [fillTargetMismatch]). Returns true if the reply was refused.
+     * Refuses the reply and reports `false` to the consumer if [structure] would fill a different
+     * target from the one in the launch intent's metadata, which is what the consumer showed the
+     * user and chose the credentials for (see [fillTargetMismatch]). Returns true if the reply was
+     * refused, in which case nothing has been sent to the autofill framework.
+     *
+     * The activity is deliberately left open and [lastIntent] untouched, so the consumer can tell
+     * the user why nothing was filled and then decline with `resultWithDatasets(null)` (which
+     * finishes the activity) or let the user back out. See [refuseReplyIfTargetChanged].
      */
     private fun declineIfTargetChanged(structure: AssistStructureParser, result: Result): Boolean {
         val shown = lastIntent?.getStringExtra(AutofillMetadata.EXTRA_NAME)?.let {
             runCatching { AutofillMetadata.fromJsonString(it) }.getOrNull()
         }
-        val reason = fillTargetMismatch(shown?.fillTarget(), structure.fillTarget()) ?: return false
-        logger.warn { "Not filling: $reason since the request was shown to the user." }
-        val activity = requireNotNull(this.activity)
-        activity.setResult(RESULT_CANCELED)
-        activity.finish()
-        result.success(false)
+        val reason = refuseReplyIfTargetChanged(
+            shown?.fillTarget(), structure.fillTarget(), requireNotNull(this.activity), result
+        ) ?: return false
+        logger.warn { "Not filling: $reason since the request was shown to the user. The activity stays open." }
         return true
     }
 
@@ -451,7 +453,9 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
                 "/autofill_select",
                 null,
                 structure.isWebOrigin,
-                structure.appIsBrowser
+                structure.appIsBrowser,
+                structure.appSigningCertSha256,
+                structure.appSigningCertKind
             )
             val intentSender: IntentSender
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -612,7 +616,9 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
                 "/autofill_select",
                 null,
                 structure.isWebOrigin,
-                structure.appIsBrowser
+                structure.appIsBrowser,
+                structure.appSigningCertSha256,
+                structure.appSigningCertKind
             )
             val intentSender: IntentSender
             @SuppressLint("UnspecifiedImmutableFlag")

@@ -1,5 +1,8 @@
 package com.keevault.flutter_autofill_service
 
+import android.app.Activity
+import io.flutter.plugin.common.MethodChannel
+
 /**
  * What decides where a reply's credentials go: the app being filled and the domain whose fields
  * are filled ([AssistStructureParser.fillableFields] only fills fields of the focused domain).
@@ -9,12 +12,18 @@ internal data class FillTarget(
         val appIdSource: AppIdSource,
         /** Lower case host of the focused web domain, or null if there is none. */
         val focusedHost: String?,
+        /** See [AssistStructureParser.appSigningCertSha256]. */
+        val appSigningCertSha256: List<String> = emptyList(),
+        /** See [AssistStructureParser.appSigningCertKind]. */
+        val appSigningCertKind: AppSigningCertKind = AppSigningCertKind.NONE,
 )
 
 /** The target the consumer was shown, from the metadata in the launch intent. */
 internal fun AutofillMetadata.fillTarget() = FillTarget(
         appId = appId,
         appIdSource = appIdSource,
+        appSigningCertSha256 = appSigningCertSha256,
+        appSigningCertKind = appSigningCertKind,
         focusedHost = webDomains.firstOrNull { it.focused }?.domain?.lowercase(),
 )
 
@@ -27,6 +36,8 @@ internal fun AutofillMetadata.fillTarget() = FillTarget(
 internal fun AssistStructureParser.fillTarget() = FillTarget(
         appId = appId,
         appIdSource = appIdSource,
+        appSigningCertSha256 = appSigningCertSha256,
+        appSigningCertKind = appSigningCertKind,
         focusedHost = webDomains.firstOrNull { it.focused }?.domain?.lowercase(),
 )
 
@@ -46,6 +57,38 @@ internal fun AssistStructureParser.fillTarget() = FillTarget(
 internal fun fillTargetMismatch(shown: FillTarget?, current: FillTarget): String? = when {
     shown == null -> "no metadata describes the target the user was shown"
     shown.appId != current.appId || shown.appIdSource != current.appIdSource -> "the app being filled changed"
+    // A change of kind (single signer to multiple signers or back) is a change of signing identity
+    // even if the fingerprints happened to be equal.
+    shown.appSigningCertSha256 != current.appSigningCertSha256 ||
+        shown.appSigningCertKind != current.appSigningCertKind -> "the signing certificates of the app being filled changed"
     shown.focusedHost != current.focusedHost -> "the focused web domain changed"
     else -> null
+}
+
+/**
+ * Applies [fillTargetMismatch] to a reply that is about to be built. Returns null (and does
+ * nothing) if the reply may be sent. Otherwise returns the reason, and has:
+ *
+ * * reported `false` to the consumer through [result], once;
+ * * sent nothing to the autofill framework (no dataset, no credentials);
+ * * left the activity open, so the consumer can tell the user why nothing was filled and then
+ *   decline with `resultWithDatasets(null)`, which finishes it, or let the user back out.
+ *
+ * The activity's result is set to [Activity.RESULT_CANCELED] so that if the user backs out or the
+ * activity is destroyed instead, the framework sees a cancelled authentication. (That is already
+ * the default; setting it makes it explicit and independent of any earlier `setResult`.) A later
+ * reply overwrites it: a decline sets `RESULT_OK` with no authentication result, and a successful
+ * reply sets `RESULT_OK` with its response. A later reply for a changed target is checked afresh
+ * and refused again.
+ */
+internal fun refuseReplyIfTargetChanged(
+        shown: FillTarget?,
+        current: FillTarget,
+        activity: Activity,
+        result: MethodChannel.Result,
+): String? {
+    val reason = fillTargetMismatch(shown, current) ?: return null
+    activity.setResult(Activity.RESULT_CANCELED)
+    result.success(false)
+    return reason
 }
