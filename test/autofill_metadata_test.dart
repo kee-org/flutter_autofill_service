@@ -116,4 +116,55 @@ void main() {
           isNull);
     });
   });
+
+  group('AutofillMetadata.appSigningCertSource', () {
+    const a =
+        '14:6D:E9:AA:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB';
+
+    test('defaults to none', () {
+      expect(
+          AutofillMetadata(webDomains: {}, saveInfo: null).appSigningCertSource,
+          AppSigningCertSource.none);
+      expect(AutofillMetadata.fromJson({'webDomains': []}).appSigningCertSource,
+          AppSigningCertSource.none);
+    });
+
+    test('unknown values parse as none', () {
+      expect(
+          AutofillMetadata.fromJson(
+                  {'webDomains': [], 'appSigningCertSource': 'later'})
+              .appSigningCertSource,
+          AppSigningCertSource.none);
+    });
+
+    test('fromJson reads each value the native side sends', () {
+      for (final source in AppSigningCertSource.values) {
+        expect(
+            AutofillMetadata.fromJson(
+                    {'webDomains': [], 'appSigningCertSource': source.name})
+                .appSigningCertSource,
+            source);
+      }
+      // the names the Kotlin enum is serialised with
+      expect(AppSigningCertSource.values.map((e) => e.name),
+          ['none', 'fillRequest', 'activity']);
+    });
+
+    test('certificates read in the activity round trip', () {
+      final metadata = AutofillMetadata.fromJson({
+        'appId': 'com.example',
+        'appIdSource': 'component',
+        'webDomains': [],
+        'appSigningCertSha256': [a],
+        'appSigningCertKind': 'single',
+        'appSigningCertSource': 'activity',
+      });
+      expect(metadata.appSigningCertSource, AppSigningCertSource.activity);
+      expect(metadata.appSigningCertCurrentSha256, a);
+      final json = metadata.toJson();
+      expect(json['appSigningCertSource'], 'activity');
+      expect(AutofillMetadata.fromJson(json).appSigningCertSource,
+          AppSigningCertSource.activity);
+    });
+  });
 }

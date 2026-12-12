@@ -427,25 +427,6 @@ class AssistStructureParser(
         }.toSet()
     }
 
-    /**
-     * The verification state Android reports for [host] (the lower case form of [domain]), or null
-     * if the app declares no matching host. An exact declaration wins. Otherwise a wildcard
-     * declaration `*.parent` applies to any strict subdomain of `parent`, the way Android's intent
-     * filters match it, and the best state of all matching wildcards is used.
-     */
-    internal fun domainVerificationState(hostMap: Map<String, Int>, domain: String, host: String): Int? {
-        (hostMap[domain] ?: hostMap[host])?.let { return it }
-        val wildcardStates = hostMap.filter { (declared, _) ->
-            declared.startsWith("*.") && declared.length > 2 &&
-                    host.endsWith(declared.substring(1).lowercase())
-        }.values
-        return when {
-            DomainVerificationUserState.DOMAIN_STATE_VERIFIED in wildcardStates -> DomainVerificationUserState.DOMAIN_STATE_VERIFIED
-            DomainVerificationUserState.DOMAIN_STATE_SELECTED in wildcardStates -> DomainVerificationUserState.DOMAIN_STATE_SELECTED
-            else -> wildcardStates.firstOrNull()
-        }
-    }
-
     private fun traverseStructure(structure: AssistStructure) {
         val windowNodes: List<AssistStructure.WindowNode> =
                 structure.run {

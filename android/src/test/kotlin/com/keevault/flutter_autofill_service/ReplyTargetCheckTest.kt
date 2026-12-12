@@ -58,10 +58,54 @@ class ReplyTargetCheckTest {
         assertNull(fillTargetMismatch(signed, signed.copy()))
         val reason = fillTargetMismatch(signed, signed.copy(appSigningCertSha256 = listOf(CERT_B)))
         assertEquals("the signing certificates of the app being filled changed", reason)
-        // certificates that disappear or appear between showing and filling are also a change
+        // known certificates that disappear between showing and filling are also a change
         assertNotNull(fillTargetMismatch(signed, signed.copy(appSigningCertSha256 = emptyList())))
-        assertNotNull(fillTargetMismatch(signed.copy(appSigningCertSha256 = emptyList()), signed))
+        assertNotNull(
+            fillTargetMismatch(
+                signed.copy(appSigningCertKind = AppSigningCertKind.SINGLE),
+                signed.copy(appSigningCertSha256 = emptyList(), appSigningCertKind = AppSigningCertKind.NONE),
+            )
+        )
         assertNotNull(fillTargetMismatch(signed, signed.copy(appSigningCertSha256 = listOf(CERT_A, CERT_B))))
+    }
+
+    @Test
+    fun signingCertificatesThatBecomeVisibleAfterShowingMayBeFilled() {
+        // Android 11+ without QUERY_ALL_PACKAGES: the app is hidden from the service when the fill
+        // request arrives and visible once the framework starts our activity on its behalf.
+        val unknown = bank.copy(appSigningCertSha256 = emptyList(), appSigningCertKind = AppSigningCertKind.NONE)
+        val visible = bank.copy(appSigningCertSha256 = listOf(CERT_A), appSigningCertKind = AppSigningCertKind.SINGLE)
+        assertNull(fillTargetMismatch(unknown, visible))
+        assertNull(
+            fillTargetMismatch(
+                unknown,
+                visible.copy(appSigningCertSha256 = listOf(CERT_A, CERT_B), appSigningCertKind = AppSigningCertKind.MULTIPLE),
+            )
+        )
+        assertNull(fillTargetMismatch(unknown, unknown.copy()))
+        // the app id is still compared
+        assertNotNull(fillTargetMismatch(unknown, visible.copy(appId = "com.evil")))
+        assertNotNull(fillTargetMismatch(unknown, visible.copy(appIdSource = AppIdSource.VIEW_NODE)))
+        // and so is the focused domain
+        assertNotNull(fillTargetMismatch(unknown, visible.copy(focusedHost = "evil.example")))
+    }
+
+    @Test
+    fun metadataWithoutSigningCertificatesMayBeFilledOnceTheyAreVisible() {
+        // the shape of the launch metadata seen on a device whose reply was wrongly refused
+        val json = "{\"appId\":\"com.example.app\",\"appIdSource\":\"component\",\"webDomains\":[],\"isWebOrigin\":false," +
+            "\"appIsBrowser\":false,\"appSigningCertSha256\":[],\"appSigningCertKind\":\"none\"}"
+        val shown = AutofillMetadata.fromJsonString(json).fillTarget()
+        val current = FillTarget(
+            "com.example.app", AppIdSource.COMPONENT, null,
+            appSigningCertSha256 = listOf(CERT_A), appSigningCertKind = AppSigningCertKind.SINGLE,
+        )
+        assertNull(fillTargetMismatch(shown, current))
+        val activity = mock(Activity::class.java)
+        val result = mock(MethodChannel.Result::class.java)
+        assertNull(refuseReplyIfTargetChanged(shown, current, activity, result))
+        verifyNoInteractions(activity)
+        verifyNoInteractions(result)
     }
 
     @Test

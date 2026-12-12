@@ -522,6 +522,8 @@ data class AutofillMetadata(
         val appSigningCertSha256: List<String> = emptyList(),
         /** See [AssistStructureParser.appSigningCertKind]. Absent from older JSON, so defaults to NONE. */
         val appSigningCertKind: AppSigningCertKind = AppSigningCertKind.NONE,
+        /** When [appSigningCertSha256] was read. See [AppSigningCertSource]. Absent from older JSON, so defaults to NONE. */
+        val appSigningCertSource: AppSigningCertSource = AppSigningCertSource.NONE,
         val saveInfo: SaveInfoMetadata?
 ) {
     companion object {

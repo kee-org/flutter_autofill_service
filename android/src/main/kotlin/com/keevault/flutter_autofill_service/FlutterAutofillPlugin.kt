@@ -59,6 +59,8 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
         val REQUEST_CODE_SET_AUTOFILL_SERVICE =
             FlutterAutofillPlugin::class.java.hashCode() and 0xffff
 
+        /** Set on a launch intent once [launchMetadata] has tried to complete its metadata. */
+        private const val EXTRA_COMPLETED_IN_ACTIVITY = "AutofillMetadataCompletedInActivity"
     }
 
     private val autofillManager by lazy {
@@ -106,9 +108,7 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
             }
             // method available while we are handling an autofill request.
             "getAutofillMetadata" -> {
-                val metadata = lastIntent?.getStringExtra(
-                    AutofillMetadata.EXTRA_NAME
-                )?.let(AutofillMetadata.Companion::fromJsonString)
+                val metadata = launchMetadata()
                 logger.debug { "Got metadata: ${hideSensitiveMetadata(metadata)}" }
                 result.success(metadata?.toJson())
             }
@@ -183,9 +183,54 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
         }
     }
 
+    /**
+     * The [AutofillMetadata] of the launch intent, completed with what the service could not look
+     * up when the fill request arrived because the app being filled was not visible to it, but
+     * usually can be now (see ActivityVerification.kt): its signing certificates
+     * ([withSigningCertificatesReadInActivity]) and the verification of its web domains
+     * ([withDomainsVerifiedInActivity]). That is done once per intent and stored back into it, so
+     * the consumer and the reply check ([declineIfTargetChanged]) always see the same target.
+     */
+    private fun launchMetadata(): AutofillMetadata? {
+        val intent = lastIntent ?: return null
+        val launched = intent.getStringExtra(AutofillMetadata.EXTRA_NAME)
+            ?.let(AutofillMetadata.Companion::fromJsonString) ?: return null
+        if (intent.getBooleanExtra(EXTRA_COMPLETED_IN_ACTIVITY, false)) return launched
+
+        val withCertificates = launched.withSigningCertificatesReadInActivity { packageName ->
+            signingCertificates(context.packageManager, packageName)
+        }
+        if (withCertificates !== launched) {
+            logger.info {
+                "Signing certificates were not visible when the fill request arrived; read them in the activity: " +
+                    "${withCertificates.appSigningCertSha256.size} (${withCertificates.appSigningCertKind})"
+            }
+        } else if (launched.appIdSource == AppIdSource.COMPONENT && launched.appSigningCertSha256.isEmpty()) {
+            logger.info { "Signing certificates are not visible in the activity either." }
+        }
+
+        val unverifiedBefore = withCertificates.webDomains.count { !it.dalVerified }
+        val completed = withCertificates.withDomainsVerifiedInActivity { packageName ->
+            domainVerificationHostStates(context, packageName)
+        }
+        if (completed !== withCertificates) {
+            val unverifiedAfter = completed.webDomains.count { !it.dalVerified }
+            logger.info {
+                "Domain verification read in the activity: ${unverifiedBefore - unverifiedAfter} of " +
+                    "$unverifiedBefore unverified domains are verified"
+            }
+        }
+
+        if (completed !== launched) {
+            intent.putExtra(AutofillMetadata.EXTRA_NAME, completed.toJsonString())
+        }
+        intent.putExtra(EXTRA_COMPLETED_IN_ACTIVITY, true)
+        return completed
+    }
+
     private fun hideSensitiveMetadata(metadata: AutofillMetadata?): String {
         if (metadata == null) return ""
-        return "appId: ${metadata.appId} (source:${metadata.appIdSource}), domains: ${metadata.webDomains}, signingCerts: ${metadata.appSigningCertSha256.size} (${metadata.appSigningCertKind}), compatMode: ${metadata.saveInfo?.isCompatMode}"
+        return "appId: ${metadata.appId} (source:${metadata.appIdSource}), domains: ${metadata.webDomains}, signingCerts: ${metadata.appSigningCertSha256.size} (${metadata.appSigningCertKind}, read at ${metadata.appSigningCertSource}), compatMode: ${metadata.saveInfo?.isCompatMode}"
     }
 
     private fun getDrawable(name: String): Int {
@@ -218,9 +263,7 @@ class FlutterAutofillPluginImpl(val context: Context) : MethodCallHandler,
      * finishes the activity) or let the user back out. See [refuseReplyIfTargetChanged].
      */
     private fun declineIfTargetChanged(structure: AssistStructureParser, result: Result): Boolean {
-        val shown = lastIntent?.getStringExtra(AutofillMetadata.EXTRA_NAME)?.let {
-            runCatching { AutofillMetadata.fromJsonString(it) }.getOrNull()
-        }
+        val shown = runCatching { launchMetadata() }.getOrNull()
         val reason = refuseReplyIfTargetChanged(
             shown?.fillTarget(), structure.fillTarget(), requireNotNull(this.activity), result
         ) ?: return false

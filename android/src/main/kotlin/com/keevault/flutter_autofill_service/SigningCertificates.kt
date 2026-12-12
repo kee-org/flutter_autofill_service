@@ -46,6 +46,28 @@ enum class AppSigningCertKind {
     @Json(name = "multiple") MULTIPLE,
 }
 
+/**
+ * When the signing certificates in [AutofillMetadata] were read. Android 11+ hides most apps from
+ * one that lacks QUERY_ALL_PACKAGES, but makes an app visible once it starts one of your
+ * activities for a result, which is how the autofill framework launches the authentication
+ * activity. So the certificates are often unavailable to the service and readable in the activity.
+ */
+@JsonClass(generateAdapter = false)
+enum class AppSigningCertSource {
+    /** Not read: [AppSigningCertKind.NONE]. */
+    @Json(name = "none") NONE,
+
+    /** Read by the autofill service when the fill request arrived. */
+    @Json(name = "fillRequest") FILL_REQUEST,
+
+    /** Not visible when the fill request arrived, so read in the activity it launched. */
+    @Json(name = "activity") ACTIVITY;
+
+    companion object {
+        internal fun atFillRequest(sha256: List<String>) = if (sha256.isEmpty()) NONE else FILL_REQUEST
+    }
+}
+
 /** [kind] and the matching [sha256] fingerprints (see [certificateSha256Fingerprint]). */
 internal data class SigningCertificates(
     val kind: AppSigningCertKind,

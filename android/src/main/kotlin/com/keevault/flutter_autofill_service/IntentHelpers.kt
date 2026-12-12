@@ -28,7 +28,7 @@ object IntentHelpers {
         // https://stackoverflow.com/a/39478479/109219
         startIntent.putExtra(
                 AutofillMetadata.EXTRA_NAME,
-                AutofillMetadata(appId = appId, appIdSource = appIdSource, webDomains = webDomains, isWebOrigin = isWebOrigin, appIsBrowser = appIsBrowser, appSigningCertSha256 = appSigningCertSha256, appSigningCertKind = appSigningCertKind, saveInfo = saveInfo).toJsonString()
+                AutofillMetadata(appId = appId, appIdSource = appIdSource, webDomains = webDomains, isWebOrigin = isWebOrigin, appIsBrowser = appIsBrowser, appSigningCertSha256 = appSigningCertSha256, appSigningCertKind = appSigningCertKind, appSigningCertSource = AppSigningCertSource.atFillRequest(appSigningCertSha256), saveInfo = saveInfo).toJsonString()
         )
 
         // Make the intent explicit to allow mutability

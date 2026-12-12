@@ -52,6 +52,14 @@ internal fun AssistStructureParser.fillTarget() = FillTarget(
  * approved, so the reply is refused unless both describe the same target. Missing metadata is
  * treated as a mismatch.
  *
+ * If the user was shown no signing certificates, they are unknown rather than an identity of their
+ * own, and are not compared. Without QUERY_ALL_PACKAGES, Android 11+ usually hides the app being
+ * filled from the service when the fill request arrives, then makes it visible once the framework
+ * starts our authentication activity on its behalf. So the certificates commonly appear between
+ * showing and filling while nothing about the target changed. The app id, which comes from the
+ * system-supplied component, is still compared. Certificates that were known when shown must still
+ * be the same, so ones that change or disappear are refused.
+ *
  * The returned reason is safe to log: it never contains package names or hosts.
  */
 internal fun fillTargetMismatch(shown: FillTarget?, current: FillTarget): String? = when {
@@ -59,8 +67,8 @@ internal fun fillTargetMismatch(shown: FillTarget?, current: FillTarget): String
     shown.appId != current.appId || shown.appIdSource != current.appIdSource -> "the app being filled changed"
     // A change of kind (single signer to multiple signers or back) is a change of signing identity
     // even if the fingerprints happened to be equal.
-    shown.appSigningCertSha256 != current.appSigningCertSha256 ||
-        shown.appSigningCertKind != current.appSigningCertKind -> "the signing certificates of the app being filled changed"
+    shown.appSigningCertSha256.isNotEmpty() && (shown.appSigningCertSha256 != current.appSigningCertSha256 ||
+        shown.appSigningCertKind != current.appSigningCertKind) -> "the signing certificates of the app being filled changed"
     shown.focusedHost != current.focusedHost -> "the focused web domain changed"
     else -> null
 }

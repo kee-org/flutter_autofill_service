@@ -295,6 +295,27 @@ enum AppSigningCertKind {
   multiple,
 }
 
+/// When [AutofillMetadata.appSigningCertSha256] was read.
+///
+/// On Android 11+ an app that has not declared `QUERY_ALL_PACKAGES` cannot see
+/// most other apps, so the autofill service usually cannot read the
+/// certificates when the fill request arrives. Android makes an app visible to
+/// yours once it starts one of your activities for a result, which is how the
+/// autofill framework launches your autofill activity, so the plugin reads them
+/// again there. Both reads ask Android's package manager about the package
+/// Android itself named, so they are equally trustworthy.
+enum AppSigningCertSource {
+  /// Not read ([AppSigningCertKind.none]).
+  none,
+
+  /// Read by the autofill service when the fill request arrived.
+  fillRequest,
+
+  /// Not visible when the fill request arrived, so read in your autofill
+  /// activity.
+  activity,
+}
+
 class AutofillMetadata {
   AutofillMetadata({
     this.appId,
@@ -304,6 +325,7 @@ class AutofillMetadata {
     this.appIsBrowser = false,
     this.appSigningCertSha256 = const [],
     this.appSigningCertKind = AppSigningCertKind.none,
+    this.appSigningCertSource = AppSigningCertSource.none,
     required this.saveInfo,
   });
   factory AutofillMetadata.fromJson(Map<dynamic, dynamic> json) {
@@ -326,6 +348,9 @@ class AutofillMetadata {
       appSigningCertKind:
           AppSigningCertKind.values.asNameMap()[json['appSigningCertKind']] ??
               AppSigningCertKind.none,
+      appSigningCertSource: AppSigningCertSource.values
+              .asNameMap()[json['appSigningCertSource']] ??
+          AppSigningCertSource.none,
       saveInfo:
           saveInfoJson != null ? SaveInfoMetadata.fromJson(saveInfoJson) : null,
     );
@@ -374,10 +399,10 @@ class AutofillMetadata {
   ///
   /// Only meaningful when [appIdTrusted] is true: for any other source the
   /// package name is chosen by the app being filled so nothing is looked up and
-  /// this is empty. It is also empty when it cannot be determined: the app
-  /// that hosts this plugin has not declared the `QUERY_ALL_PACKAGES`
-  /// permission so the requesting app is not visible to it (see the Readme), the
-  /// request has no activity component, or the lookup failed. [appIsBrowser]
+  /// this is empty. It is also empty when it cannot be determined: the
+  /// requesting app is not visible to the app that hosts this plugin (see
+  /// [appSigningCertSource] and the Readme), the request has no activity
+  /// component, or the lookup failed. [appIsBrowser]
   /// requests are not an app identity so a browser's value is not useful.
   ///
   /// [appId] alone does not identify an app: a different APK, signed by someone
@@ -414,6 +439,11 @@ class AutofillMetadata {
   /// it.
   final AppSigningCertKind appSigningCertKind;
 
+  /// When [appSigningCertSha256] was read. [AppSigningCertSource.none] exactly
+  /// when that list is empty. Defaults to none if the native side did not send
+  /// it.
+  final AppSigningCertSource appSigningCertSource;
+
   /// The certificate that currently signs the app: the last fingerprint of
   /// [appSigningCertSha256] when [appSigningCertKind] is
   /// [AppSigningCertKind.single], otherwise null (there is no single current
@@ -437,6 +467,7 @@ class AutofillMetadata {
         'appIsBrowser': appIsBrowser,
         'appSigningCertSha256': appSigningCertSha256,
         'appSigningCertKind': appSigningCertKind.name,
+        'appSigningCertSource': appSigningCertSource.name,
         'saveInfo': saveInfo
       };
 }
@@ -493,9 +524,11 @@ class AutofillWebDomain {
   /// let the app open the domain's links: see [userSelected].
   ///
   /// For apps that are not browsers this also needs the app that hosts this
-  /// plugin to be able to see the requesting app, which on Android 11+ means
-  /// declaring the `QUERY_ALL_PACKAGES` permission. Without it the check fails
-  /// and the domain is unverified. See the Readme section on package visibility.
+  /// plugin to be able to see the requesting app. On Android 11+ without the
+  /// `QUERY_ALL_PACKAGES` permission it usually cannot when the request
+  /// arrives, so the plugin checks again in your autofill activity, where it
+  /// usually can. If neither can, the domain is unverified. See the Readme
+  /// section on package visibility.
   final bool dalVerified;
 
   /// True if the app declares this domain but Android has not verified it, and
