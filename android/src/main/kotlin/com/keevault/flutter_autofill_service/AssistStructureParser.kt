@@ -93,6 +93,13 @@ class AssistStructureParser(
     private val claimedDomains = LinkedHashMap<String, WebDomain>()
 
     /**
+     * Lower case host of every domain claimed by a view node, whether or not it is verified, and
+     * on every Android version. Only fit for declining a request (see [isExcludedWebOrigin]):
+     * the app being filled chooses these, so they must never be used to trust or match one.
+     */
+    val claimedHosts: Set<String> get() = claimedDomains.keys
+
+    /**
      * Every claimed domain with its individual verification status. Empty on Android 11 and
      * below unless the app is a known browser (see [isWebOrigin]).
      */

@@ -48,6 +48,22 @@ class FlutterAutofillService : AutofillService() {
         buildExcludedPackages(packageName, extra)
     }
 
+    /**
+     * Web sites that never receive autofill or save prompts, from the comma separated
+     * `com.keevault.flutter_autofill_service.EXCLUDED_WEB_DOMAINS` application meta-data, such as
+     * the consuming app's own web version, whose master password field browsers hand to the
+     * autofill service.
+     */
+    private val excludedWebDomains: Set<String> by lazy {
+        val list = try {
+            packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData
+                ?.getString("com.keevault.flutter_autofill_service.EXCLUDED_WEB_DOMAINS")
+        } catch (e: PackageManager.NameNotFoundException) {
+            null
+        }
+        buildExcludedWebDomains(list)
+    }
+
     private lateinit var autofillPreferenceStore: AutofillPreferenceStore
     private var unlockLabel = "Autofill"
     private var unlockDrawableId = R.drawable.ic_lock_24dp
@@ -115,6 +131,11 @@ class FlutterAutofillService : AutofillService() {
         // otherwise excluded apps can still trigger save prompts.
         if (isExcluded(parser, excludedPackages)) {
             logger.debug { "Ignoring request from an excluded package" }
+            callback.onSuccess(null)
+            return
+        }
+        if (isExcludedWebOrigin(parser.claimedHosts, excludedWebDomains)) {
+            logger.debug { "Ignoring request from an excluded web domain" }
             callback.onSuccess(null)
             return
         }
@@ -510,6 +531,32 @@ internal fun isExcluded(
     (componentPackage != null && componentPackage in excluded) ||
         nodeIdPackages.any { it in excluded } ||
         titlePackages.any { it in excluded }
+
+/**
+ * The comma separated [consumerList] from the consumer's meta-data, as lower case hosts.
+ */
+internal fun buildExcludedWebDomains(consumerList: String?): Set<String> =
+    consumerList?.split(',').orEmpty()
+        .map { normaliseHost(it) }
+        .filter { it.isNotEmpty() }
+        .toSet()
+
+/**
+ * True if any web domain claimed in the request is excluded. Hosts are compared exactly, with
+ * no subdomain or suffix matching, ignoring case, a port and a trailing dot.
+ *
+ * Every claimed domain counts, verified or not, focused or not: the result can only decline a
+ * request, so a page or app claiming an excluded domain can only stop itself being filled.
+ */
+internal fun isExcludedWebOrigin(claimedHosts: Collection<String>, excluded: Set<String>): Boolean =
+    excluded.isNotEmpty() && claimedHosts.any { normaliseHost(it) in excluded }
+
+private fun normaliseHost(host: String): String {
+    var h = host.trim().lowercase()
+    // Remove a port from "host:port", but leave IPv6 addresses, which contain more colons.
+    if (h.count { it == ':' } == 1) h = h.substringBefore(':')
+    return h.trimEnd('.')
+}
 
 @JsonClass(generateAdapter = true)
 data class AutofillMetadata(

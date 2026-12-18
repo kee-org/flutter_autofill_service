@@ -49,10 +49,47 @@ class FlutterAutofillServiceExclusionTest {
     fun exclusionIsCheckedBeforeTheSaveOnlyResponse() {
         val source = File("src/main/kotlin/com/keevault/flutter_autofill_service/FlutterAutofillService.kt").readText()
         val onFill = source.substring(source.indexOf("override fun onFillRequest"))
-        val exclusion = onFill.indexOf("isExcluded(parser, excludedPackages)")
         val firstResponse = onFill.indexOf("callback.onSuccess(response)")
-        assertTrue(exclusion in 0 until firstResponse)
-        assertTrue(exclusion < onFill.indexOf("createSaveInfo("))
+        for (check in listOf("isExcluded(parser, excludedPackages)", "isExcludedWebOrigin(parser.claimedHosts, excludedWebDomains)")) {
+            val exclusion = onFill.indexOf(check)
+            assertTrue(check, exclusion in 0 until firstResponse)
+            assertTrue(check, exclusion < onFill.indexOf("createSaveInfo("))
+        }
+    }
+
+    @Test
+    fun noWebDomainsAreExcludedByDefault() {
+        assertTrue(buildExcludedWebDomains(null).isEmpty())
+        assertFalse(isExcludedWebOrigin(setOf("example.com"), buildExcludedWebDomains(null)))
+        assertFalse(isExcludedWebOrigin(emptySet(), buildExcludedWebDomains(null)))
+    }
+
+    @Test
+    fun consumerWebDomainsAreNormalised() {
+        assertEquals(
+            setOf("app.example.com", "example.org"),
+            buildExcludedWebDomains(" App.Example.com , example.org.,,")
+        )
+    }
+
+    @Test
+    fun webDomainsMatchExactlyIgnoringCasePortAndTrailingDot() {
+        val excluded = buildExcludedWebDomains("app.example.com,example.org")
+        assertTrue(isExcludedWebOrigin(setOf("app.example.com"), excluded))
+        assertTrue(isExcludedWebOrigin(setOf("APP.Example.COM"), excluded))
+        assertTrue(isExcludedWebOrigin(setOf("app.example.com:8087"), excluded))
+        assertTrue(isExcludedWebOrigin(setOf("example.org."), excluded))
+        assertFalse(isExcludedWebOrigin(setOf("example.com"), excluded))
+        assertFalse(isExcludedWebOrigin(setOf("evil.app.example.com"), excluded))
+        assertFalse(isExcludedWebOrigin(setOf("app.example.com.evil.test"), excluded))
+        assertFalse(isExcludedWebOrigin(setOf("myexample.org"), excluded))
+        assertTrue(isExcludedWebOrigin(setOf("::1"), buildExcludedWebDomains("::1")))
+    }
+
+    @Test
+    fun anyClaimedWebDomainExcludesTheRequest() {
+        val excluded = buildExcludedWebDomains("app.example.com")
+        assertTrue(isExcludedWebOrigin(listOf("other.test", "app.example.com"), excluded))
     }
 
     @Test
